@@ -162,8 +162,8 @@ make -j$(nproc) ARCH=arm64 O=out \
     CROSS_COMPILE_ARM32=arm-linux-androideabi- \
     CLANG_TRIPLE=aarch64-linux-gnu- \
     HOSTAR=${ClangPath}/bin/llvm-ar \
-    HOSTCC=${ClangPath}/bin/clang \
-    HOSTCXX=${ClangPath}/bin/clang++ 2>&1 | tee build_log.txt
+    HOSTCC=gcc \
+    HOSTCXX=g++ 2>&1 | tee build_log.txt
 
    # Cek apakah image kernel berhasil dibuat
    if ! [ -a "$IMAGE" ]; then
