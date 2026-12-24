@@ -3,6 +3,9 @@
 #
 # Copyright (C) 2022-2026 Kneba <abenkenary3@gmail.com>
 #
+# Same build flow as build.sh, but the compiler is Snapdragon clang 8.0.6
+# from https://github.com/RyuujiX/android-kernel-tools (branch tools).
+#
 
 # Function to show an informational message
 msg() {
@@ -46,12 +49,55 @@ MANUFACTURERINFO="ASUSTek Computer Inc."
 # Set a commit head
 COMMIT_HEAD=$(git log --pretty=format:'%s' -n1)
 
-# Clone AOSP Clang
+# Clone Snapdragon Clang 8.0.6
+# Source: https://github.com/RyuujiX/android-kernel-tools branch tools
+# Path inside that repo: sdclang/linux-x86_64
 ClangPath=${MainClangPath}
 [[ "$(pwd)" != "${MainPath}" ]] && cd "${MainPath}"
-mkdir -p $ClangPath
-#git clone --depth=1 https://github.com/crdroidandroid/android_prebuilts_clang_host_linux-x86_clang-5696680 $ClangPath
-git clone --depth=1 https://github.com/picasso09/clang-9.0.3-r353983c1 $ClangPath
+if [ ! -x "$ClangPath/bin/clang" ]; then
+	msg "|| Cloning Snapdragon clang 8.0.6 ||"
+	rm -rf "${MainPath}/.sdclang-tools"
+	git clone --depth=1 --branch tools --filter=blob:none --sparse \
+		https://github.com/RyuujiX/android-kernel-tools "${MainPath}/.sdclang-tools"
+	git -C "${MainPath}/.sdclang-tools" sparse-checkout set sdclang/linux-x86_64
+	rm -rf "$ClangPath"
+	mkdir -p "$(dirname "$ClangPath")"
+	mv "${MainPath}/.sdclang-tools/sdclang/linux-x86_64" "$ClangPath"
+	rm -rf "${MainPath}/.sdclang-tools"
+fi
+if [ ! -x "$ClangPath/bin/clang" ]; then
+	err "Snapdragon clang 8.0.6 was not found in $ClangPath/bin"
+	exit 1
+fi
+
+# Snapdragon clang 8 links against libtinfo.so.5, which newer distros dropped.
+setup_libtinfo5() {
+	if ldconfig -p 2>/dev/null | grep -q 'libtinfo\.so\.5' \
+		|| [ -e /usr/lib/libtinfo.so.5 ] \
+		|| [ -e /lib/x86_64-linux-gnu/libtinfo.so.5 ] \
+		|| [ -e /usr/lib/x86_64-linux-gnu/libtinfo.so.5 ]; then
+		return
+	fi
+	if [ -e /usr/lib/libtinfo.so.6 ]; then
+		local shim="${MainPath}/.libtinfo5"
+		mkdir -p "$shim"
+		ln -sf /usr/lib/libtinfo.so.6 "$shim/libtinfo.so.5"
+		export LD_LIBRARY_PATH="$shim${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+		return
+	fi
+	local deb_dir="${MainPath}/.libtinfo5"
+	mkdir -p "$deb_dir"
+	if [ ! -e "$deb_dir/extracted/lib/x86_64-linux-gnu/libtinfo.so.5" ]; then
+		curl -fsSL -o "$deb_dir/libtinfo5.deb" \
+			https://deb.debian.org/debian/pool/main/n/ncurses/libtinfo5_6.4-4_amd64.deb \
+		|| curl -fsSL -o "$deb_dir/libtinfo5.deb" \
+			http://archive.ubuntu.com/ubuntu/pool/universe/n/ncurses/libtinfo5_6.3-2_amd64.deb \
+		|| { err "Could not download libtinfo5"; exit 1; }
+		dpkg-deb -x "$deb_dir/libtinfo5.deb" "$deb_dir/extracted"
+	fi
+	export LD_LIBRARY_PATH="$deb_dir/extracted/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+}
+setup_libtinfo5
 
 # Clone GCC
 mkdir -p $GCCaPath
@@ -101,7 +147,7 @@ make -j$(nproc) O=out ARCH=arm64 $KERNEL_DEFCONFIG
 
 # Menyimpan log kompilasi ke dalam file build_log.txt menggunakan fungsi tee
 make -j$(nproc) ARCH=arm64 O=out \
-    LD_LIBRARY_PATH="${ClangPath}/lib64:${LD_LIBRARY_PATH}" \
+    LD_LIBRARY_PATH="${ClangPath}/lib:${LD_LIBRARY_PATH}" \
     PATH=$ClangPath/bin:$GCCaPath/bin:$GCCbPath/bin:/usr/bin:${PATH} \
     CC=${ClangPath}/bin/clang \
     NM=${ClangPath}/bin/llvm-nm \
